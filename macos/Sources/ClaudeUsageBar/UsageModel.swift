@@ -17,7 +17,7 @@ struct UsageResponse: Codable {
 
     /// An unavailable measurement is not a zero or a reset.
     var measurements: (fiveHour: Double, sevenDay: Double)? {
-        guard let five = fiveHour?.utilization, let seven = sevenDay?.utilization else { return nil }
+        guard let five = fiveHour?.measuredPercent, let seven = sevenDay?.measuredPercent else { return nil }
         return (five, seven)
     }
 
@@ -49,6 +49,12 @@ struct UsageBucket: Codable {
     enum CodingKeys: String, CodingKey {
         case utilization
         case resetsAt = "resets_at"
+    }
+
+    /// A missing or out-of-range reading cannot establish available capacity.
+    var measuredPercent: Double? {
+        guard let utilization, (0...100).contains(utilization) else { return nil }
+        return utilization
     }
 
     /// Fraction 0.0-1.0 for display

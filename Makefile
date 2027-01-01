@@ -20,6 +20,7 @@ check-dashboard:
 	$(SWIFTC) -swift-version 6 -parse-as-library \
 		$(DASHBOARD_SRC)/UsageHistoryModel.swift $(DASHBOARD_SRC)/UsageHistory.swift \
 		$(DASHBOARD_SRC)/UsageModel.swift $(DASHBOARD_SRC)/PaceCoachService.swift \
+		$(DASHBOARD_SRC)/SessionPace.swift \
 		scripts/check-dashboard.swift -o macos/.build/check-dashboard
 	macos/.build/check-dashboard
 

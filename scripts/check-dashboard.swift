@@ -100,6 +100,50 @@ struct DashboardChecks {
         precondition(advice(pairs + recent, reset: 7300) == .slowDown)
     }
 
+    static func checkEvenPace() {
+        let normal = SessionPace(usedPercent: 62.5, secondsToReset: 9000)!
+        precondition(normal.allocatedPoints == 15 && !normal.reachesReset)
+        let short = SessionPace(usedPercent: 75, secondsToReset: 900)!
+        precondition(short.allocatedPoints == 25 && short.reachesReset)
+        precondition(SessionPace(usedPercent: 100, secondsToReset: 3600)?.allocatedPoints == 0)
+        precondition(SessionPace(usedPercent: nil, secondsToReset: 3600) == nil)
+        precondition(SessionPace(usedPercent: 0, secondsToReset: 0) == nil)
+        precondition(UsageBucket(utilization: 101, resetsAt: nil).measuredPercent == nil)
+        precondition(UsageBucket(utilization: 0, resetsAt: nil).measuredPercent == 0)
+    }
+
+    @MainActor
+    static func checkClockChanges() {
+        let coach = PaceCoachService()
+        var cal = Calendar(identifier: .gregorian)
+        let hours = (0..<768).map { i in
+            point(Double(i - 768) * 3600, 0.12, 0.7)
+        }
+        let earlier = hours.flatMap { sample in
+            [sample, point(sample.timestamp.timeIntervalSince(now) + 600, 0.13, 0.7)]
+        }
+        let recent = [point(-900, 0.45), point(-600, 0.50), point(-300, 0.55), point(0, 0.60)]
+        for zone in ["UTC", "Australia/Lord_Howe", "America/New_York", "Asia/Kathmandu", "UTC"] {
+            cal.timeZone = TimeZone(identifier: zone)!
+            for rows in [earlier + recent, recent, Array(earlier.dropFirst(10)) + recent] {
+                let history = UsageHistory(rows, now: now)
+                let reference = PaceCoachService()
+                for service in [coach, reference] {
+                    service.recalculate(
+                        history: history, currentUtilization: 60,
+                        resetDate: now.addingTimeInterval(7300), now: now, calendar: cal
+                    )
+                }
+                precondition(coach.advisory != nil && coach.advisory == reference.advisory)
+            }
+        }
+        coach.recalculate(
+            history: UsageHistory(recent, now: now), currentUtilization: 100,
+            resetDate: now.addingTimeInterval(7300), now: now, calendar: cal
+        )
+        precondition(coach.advisory == nil)
+    }
+
     @MainActor
     static func main() throws {
         let decoder = JSONDecoder()
@@ -116,6 +160,8 @@ struct DashboardChecks {
         checkWindows()
         checkAggregation()
         checkPace()
-        print("PASS dashboard checks: synthetic windows, aggregation, hover, responses and pacing")
+        checkEvenPace()
+        checkClockChanges()
+        print("PASS dashboard checks: synthetic windows, aggregation, hover, responses, pacing, reset boundaries and clock changes")
     }
 }

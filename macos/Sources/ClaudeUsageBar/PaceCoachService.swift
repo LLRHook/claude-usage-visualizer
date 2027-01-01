@@ -17,6 +17,17 @@ final class PaceCoachService {
     var advisory: PaceAdvisory?
     #endif
 
+    // Store only local clock boundaries. Recompute every rate from the current
+    // readings so a late or revised sample can change the answer immediately.
+    private struct LocalHour {
+        let interval: DateInterval
+        let number: Int
+    }
+
+    private var previousHours: [LocalHour] = []
+    private var previousCalendar: Calendar?
+    private var previousZone: String?
+
     func recalculate(
         history: UsageHistory,
         currentUtilization: Double?,
@@ -25,7 +36,7 @@ final class PaceCoachService {
         calendar: Calendar = .current
     ) {
         guard let resetDate, resetDate > now,
-              let currentUtilization, (0...100).contains(currentUtilization) else {
+              let currentUtilization, (0..<100).contains(currentUtilization) else {
             advisory = nil
             return
         }
@@ -91,23 +102,40 @@ final class PaceCoachService {
             return
         }
 
-        // Resolve each occupied local hour once, not both ends of every pair.
-        // Matching hour numbers on different days do not form an hourly rate.
+        // Retain the occupied hours in chronological order. A second pass can
+        // walk that list once, including both occurrences of an hour when the
+        // clock goes back. Expired hours drop out with the history window.
+        let zone = calendar.timeZone.identifier
+        if previousCalendar != calendar || previousZone != zone {
+            previousHours.removeAll()
+            previousCalendar = calendar
+            previousZone = zone
+        }
         let currentHour = calendar.component(.hour, from: now)
-        var hour: DateInterval?
-        var matchesHour = false
+        var retained: [LocalHour] = []
+        retained.reserveCapacity(previousHours.count)
+        var cursor = 0
         var hourRates: [Double] = []
         for (prev, curr) in zip(dataPoints, dataPoints.dropFirst()) {
             let du = (curr.pct5h - prev.pct5h) * 100
             let dt = curr.timestamp.timeIntervalSince(prev.timestamp)
             guard du > 0, dt > 0 else { continue }
-            if prev.timestamp >= (hour?.end ?? .distantPast) {
-                hour = calendar.dateInterval(of: .hour, for: prev.timestamp)
-                matchesHour = calendar.component(.hour, from: prev.timestamp) == currentHour
+            let time = prev.timestamp
+            if time >= (retained.last?.interval.end ?? .distantPast) {
+                while cursor < previousHours.count, previousHours[cursor].interval.end <= time {
+                    cursor += 1
+                }
+                if cursor < previousHours.count, previousHours[cursor].interval.start <= time {
+                    retained.append(previousHours[cursor])
+                } else if let interval = calendar.dateInterval(of: .hour, for: time) {
+                    retained.append(LocalHour(interval: interval, number: calendar.component(.hour, from: time)))
+                }
             }
-            guard matchesHour, let hour, curr.timestamp < hour.end else { continue }
+            guard let hour = retained.last, hour.number == currentHour,
+                  curr.timestamp < hour.interval.end else { continue }
             hourRates.append(du / dt * 3600)
         }
+        previousHours = retained
 
         // Check if we should issue a slowDown advisory
         if hourRates.count >= 3 {
