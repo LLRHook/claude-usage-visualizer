@@ -15,6 +15,19 @@ struct UsageResponse: Codable {
         case extraUsage = "extra_usage"
     }
 
+    /// An unavailable measurement is not a zero or a reset.
+    var measurements: (fiveHour: Double, sevenDay: Double)? {
+        guard let five = fiveHour?.utilization, let seven = sevenDay?.utilization else { return nil }
+        return (five, seven)
+    }
+
+    func historyPoint(at timestamp: Date) -> UsageDataPoint? {
+        guard let measurements else { return nil }
+        return UsageDataPoint(
+            timestamp: timestamp, pct5h: measurements.fiveHour / 100, pct7d: measurements.sevenDay / 100
+        )
+    }
+
     /// Fill in missing `resetsAt` by projecting from a prior known value.
     func reconciled(with previous: UsageResponse?) -> UsageResponse {
         UsageResponse(

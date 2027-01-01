@@ -29,7 +29,20 @@ Sits in your macOS menu bar and displays your Claude usage stats at a glance. Cl
 | UI | SwiftUI |
 | Platform | macOS 14+ |
 | Auto-update | Sparkle 2.8.1 |
-| Testing | Python mock server |
+| Testing | Synthetic Swift dashboard checks, XCTest, Python mock server |
+
+## Dashboard checks
+
+Run `make check-dashboard` from the repository root with a Swift 6 toolchain on macOS or Linux. The app and XCTest suite require macOS and Xcode.
+This compiles the history, response and pace models directly and runs fixed,
+in-memory samples. It needs no app launch, account, saved history, mock server
+or package download. CI runs the same check before building the app.
+
+Chart ranges include both endpoints. Sparse windows keep their readings.
+Dense windows show means for each occupied time bucket, with the most recent
+raw reading shown separately by the dots and legend. Missing percentages
+do not create zero readings. Pace estimates use up to five recent samples
+and only predict a limit if it comes before the next reset.
 
 ## Building
 
@@ -58,7 +71,8 @@ macos/Sources/ClaudeUsageBar/
 ├── UsageChartView.swift        # Usage visualization
 ├── UsageService.swift          # API data fetching
 ├── UsageModel.swift            # Usage data model
-├── UsageHistoryModel.swift     # Historical tracking
+├── UsageHistoryModel.swift     # Data points and chart ranges
+├── UsageHistory.swift          # Rolling history and chart aggregation
 ├── UsageHistoryService.swift   # History persistence
 ├── PaceCoachService.swift      # Usage pacing logic
 ├── RepoFarmModel.swift         # Farm visualization model
@@ -70,5 +84,6 @@ macos/Sources/ClaudeUsageBar/
 ├── StoredCredentials.swift     # Secure credential storage
 └── AppUpdater.swift            # Sparkle auto-update
 scripts/
+├── check-dashboard.swift       # Offline model regression checks
 └── mock-server.py              # Local mock API for development
 ```

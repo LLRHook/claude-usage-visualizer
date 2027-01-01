@@ -16,10 +16,13 @@ jobs:
 
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Select Xcode
         run: sudo xcode-select -s /Applications/Xcode_16.4.app
+
+      - name: Check dashboard with in-memory samples
+        run: make check-dashboard
 
       - name: Install XcodeGen
         run: brew install xcodegen

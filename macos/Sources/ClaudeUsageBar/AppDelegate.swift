@@ -54,17 +54,15 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             .sink { [weak self] _ in self?.updateIcon() }
             .store(in: &cancellables)
 
-        // Wire pace coach: recalculate whenever usage or history changes
-        Publishers.CombineLatest(usageService.$currentUsage, historyService.$dataPoints)
-            .receive(on: RunLoop.main)
-            .sink { [weak self] usage, dataPoints in
+        // UsageService records history before publishing the matching response.
+        // Use the emitted value directly because @Published fires in willSet.
+        usageService.$currentUsage
+            .sink { [weak self] usage in
                 guard let self else { return }
-                let utilization = usage?.fiveHour?.utilization ?? 0
-                let resetDate = usage?.fiveHour?.resetDate
                 self.paceCoachService.recalculate(
-                    dataPoints: dataPoints,
-                    currentUtilization: utilization,
-                    resetDate: resetDate
+                    history: self.historyService.history,
+                    currentUtilization: usage?.measurements?.fiveHour,
+                    resetDate: usage?.fiveHour?.resetDate
                 )
             }
             .store(in: &cancellables)

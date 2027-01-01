@@ -260,19 +260,17 @@ final class UsageService: ObservableObject {
             switch http.statusCode {
             case 200:
                 let usage = try JSONDecoder().decode(UsageResponse.self, from: data)
-                currentUsage = usage.reconciled(with: previousUsage)
-                previousUsage = currentUsage
-                lastUpdated = Date()
+                let reconciled = usage.reconciled(with: previousUsage)
+                let timestamp = Date()
+                if let point = reconciled.historyPoint(at: timestamp) {
+                    historyService?.record(point)
+                }
+                // Publish once the matching history sample is available to the coach.
+                previousUsage = reconciled
+                currentUsage = reconciled
+                lastUpdated = timestamp
                 lastError = nil
                 currentBackoff = 0
-
-                // Record history
-                if let fiveHour = currentUsage?.fiveHour, let sevenDay = currentUsage?.sevenDay {
-                    historyService?.recordDataPoint(
-                        pct5h: fiveHour.fraction,
-                        pct7d: sevenDay.fraction
-                    )
-                }
 
                 // Check threshold alert
                 checkUsageAlert()

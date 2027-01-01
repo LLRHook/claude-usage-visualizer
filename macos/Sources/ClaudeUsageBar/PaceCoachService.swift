@@ -1,4 +1,7 @@
 import Foundation
+#if canImport(Combine)
+import Combine
+#endif
 
 enum PaceAdvisory: Equatable {
     case onTrack(remainingPercent: Double)
@@ -7,37 +10,36 @@ enum PaceAdvisory: Equatable {
 }
 
 @MainActor
-final class PaceCoachService: ObservableObject {
+final class PaceCoachService {
+    #if canImport(Combine)
     @Published var advisory: PaceAdvisory?
+    #else
+    var advisory: PaceAdvisory?
+    #endif
 
     func recalculate(
-        dataPoints: [UsageDataPoint],
-        currentUtilization: Double,
-        resetDate: Date?
+        history: UsageHistory,
+        currentUtilization: Double?,
+        resetDate: Date?,
+        now: Date = Date(),
+        calendar: Calendar = .current
     ) {
-        // Edge case: resetDate must be in the future
-        guard let resetDate, resetDate > Date() else {
+        guard let resetDate, resetDate > now,
+              let currentUtilization, (0...100).contains(currentUtilization) else {
             advisory = nil
             return
         }
 
-        // Get recent points: last 5 within the last 2 hours
-        let twoHoursAgo = Date().addingTimeInterval(-2 * 3600)
-        var recentPoints = dataPoints
-            .filter { $0.timestamp >= twoHoursAgo }
-            .sorted { $0.timestamp < $1.timestamp }
-
-        // Post-reset detection: discard points before a usage drop
-        // If any recent point has pct5h more than 0.20 above current, a reset occurred
-        let currentFraction = currentUtilization / 100.0
-        if let resetIdx = recentPoints.lastIndex(where: { $0.pct5h > currentFraction + 0.20 }) {
-            // Discard everything at and before the reset point
-            let startIdx = recentPoints.index(after: resetIdx)
-            recentPoints = Array(recentPoints[startIdx...])
+        // Once five samples survive, earlier drops cannot change the regression.
+        let dataPoints = history.window(.day30, now: now)
+        let twoHoursAgo = now.addingTimeInterval(-2 * 3600)
+        let threshold = currentUtilization / 100 + 0.20
+        var recentPoints: [UsageDataPoint] = []
+        for point in dataPoints.suffix(5).reversed() {
+            guard point.timestamp >= twoHoursAgo, point.pct5h <= threshold else { break }
+            recentPoints.append(point)
         }
-
-        // Take last 5
-        recentPoints = Array(recentPoints.suffix(5))
+        recentPoints.reverse()
 
         // Need at least 2 points
         guard recentPoints.count >= 2 else {
@@ -75,30 +77,36 @@ final class PaceCoachService: ObservableObject {
         // Convert to percent per hour
         let velocity = slope * 3600.0
 
-        // Non-positive velocity or only 1 point: on track
-        if velocity <= 0 {
-            advisory = .onTrack(remainingPercent: 100.0 - currentUtilization)
+        let remaining = 100.0 - currentUtilization
+        guard velocity.isFinite, velocity > 0 else {
+            advisory = .onTrack(remainingPercent: remaining)
             return
         }
 
-        // Historical comparison: bucket all data points by hour-of-day
-        let calendar = Calendar.current
-        let currentHour = calendar.component(.hour, from: Date())
+        // A window that resets first cannot run out at the projected time.
+        let secondsToLimit = remaining / velocity * 3600
+        guard secondsToLimit < resetDate.timeIntervalSince(now),
+              secondsToLimit / 60 < Double(Int.max) else {
+            advisory = .onTrack(remainingPercent: remaining)
+            return
+        }
 
+        // Resolve each occupied local hour once, not both ends of every pair.
+        // Matching hour numbers on different days do not form an hourly rate.
+        let currentHour = calendar.component(.hour, from: now)
+        var hour: DateInterval?
+        var matchesHour = false
         var hourRates: [Double] = []
-        // dataPoints are already in chronological order from recordDataPoint
-        for i in 1..<dataPoints.count {
-            let prev = dataPoints[i - 1]
-            let curr = dataPoints[i]
-            let prevHour = calendar.component(.hour, from: prev.timestamp)
-            let currHour = calendar.component(.hour, from: curr.timestamp)
-            guard prevHour == currentHour && currHour == currentHour else { continue }
+        for (prev, curr) in zip(dataPoints, dataPoints.dropFirst()) {
+            let du = (curr.pct5h - prev.pct5h) * 100
             let dt = curr.timestamp.timeIntervalSince(prev.timestamp)
-            guard dt > 0 else { continue }
-            let du = (curr.pct5h - prev.pct5h) * 100.0
-            guard du > 0 else { continue }
-            let rate = du / dt * 3600.0 // percent per hour
-            hourRates.append(rate)
+            guard du > 0, dt > 0 else { continue }
+            if prev.timestamp >= (hour?.end ?? .distantPast) {
+                hour = calendar.dateInterval(of: .hour, for: prev.timestamp)
+                matchesHour = calendar.component(.hour, from: prev.timestamp) == currentHour
+            }
+            guard matchesHour, let hour, curr.timestamp < hour.end else { continue }
+            hourRates.append(du / dt * 3600)
         }
 
         // Check if we should issue a slowDown advisory
@@ -116,13 +124,14 @@ final class PaceCoachService: ObservableObject {
             }
         }
 
-        // Project time to limit
-        let remaining = 100.0 - currentUtilization
-        let timeToLimitHours = remaining / velocity
-        let totalMinutes = Int(timeToLimitHours * 60)
+        let totalMinutes = Int(secondsToLimit / 60)
         let hours = totalMinutes / 60
         let minutes = totalMinutes % 60
 
         advisory = .hitsLimit(hours: hours, minutes: minutes)
     }
 }
+
+#if canImport(Combine)
+extension PaceCoachService: ObservableObject {}
+#endif
