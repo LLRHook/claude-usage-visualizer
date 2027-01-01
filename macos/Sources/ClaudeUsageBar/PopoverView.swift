@@ -54,12 +54,12 @@ struct PopoverView: View {
         if let usage = usageService.currentUsage {
             HStack(spacing: 0) {
                 UsageGaugeView(
-                    value: usage.fiveHour?.utilization ?? 0,
+                    value: usage.fiveHour?.measuredPercent,
                     label: "5-Hour",
                     resetDate: usage.fiveHour?.resetDate
                 )
                 UsageGaugeView(
-                    value: usage.sevenDay?.utilization ?? 0,
+                    value: usage.sevenDay?.measuredPercent,
                     label: "7-Day",
                     resetDate: usage.sevenDay?.resetDate
                 )
@@ -226,13 +226,14 @@ struct PopoverView: View {
 // MARK: - Arc Gauge
 
 struct UsageGaugeView: View {
-    let value: Double
+    let value: Double?
     let label: String
     let resetDate: Date?
     @State private var fillAmount: Double = 0
 
     private var gaugeColor: Color {
-        HealthTier.utilizationColor(for: value)
+        guard let value else { return .secondary }
+        return HealthTier.utilizationColor(for: value)
     }
 
     var body: some View {
@@ -252,10 +253,10 @@ struct UsageGaugeView: View {
 
                 // Value text
                 VStack(spacing: -2) {
-                    Text(String(format: "%.0f", value))
+                    Text(value.map { String(format: "%.0f", $0) } ?? "—")
                         .font(.system(size: 20, weight: .bold, design: .rounded))
                         .foregroundStyle(gaugeColor)
-                    Text("%")
+                    Text(value == nil ? "No reading" : "%")
                         .font(.system(size: 9, weight: .medium))
                         .foregroundStyle(.secondary)
                 }
@@ -264,12 +265,12 @@ struct UsageGaugeView: View {
             .frame(width: 70, height: 55)
             .onAppear {
                 withAnimation(.easeOut(duration: 0.8).delay(0.15)) {
-                    fillAmount = value
+                    fillAmount = value ?? 0
                 }
             }
             .onChange(of: value) { _, newValue in
                 withAnimation(.easeOut(duration: 0.5)) {
-                    fillAmount = newValue
+                    fillAmount = newValue ?? 0
                 }
             }
 
@@ -277,18 +278,32 @@ struct UsageGaugeView: View {
                 .font(.caption.weight(.medium))
 
             if let resetDate {
-                Text(countdownText(to: resetDate))
+                TimelineView(.periodic(from: .now, by: 60)) { context in
+                    let remaining = resetDate.timeIntervalSince(context.date)
+                    VStack(spacing: 2) {
+                        Text(countdownText(remaining))
+                        if let pace = SessionPace(usedPercent: value, secondsToReset: remaining) {
+                            Text(pace.reachesReset
+                                 ? "To reset · \(pace.pointsLabel) pts"
+                                 : "Next hour · \(pace.pointsLabel) pts")
+                                .monospacedDigit()
+                                .help("An even share of remaining percentage points, up to the next reset. Actual usage varies.")
+                        }
+                    }
                     .font(.caption2)
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
+                    .minimumScaleFactor(0.8)
+                }
             }
         }
         .frame(maxWidth: .infinity)
     }
 
-    private func countdownText(to date: Date) -> String {
-        let remaining = date.timeIntervalSinceNow
-        guard remaining > 0 else { return "Resetting..." }
+    private func countdownText(_ remaining: TimeInterval) -> String {
+        guard remaining.isFinite, remaining < Double(Int.max) else { return "Reset unavailable" }
+        guard remaining > 0 else { return "Reset due" }
+        if remaining < 60 { return "Resets in <1m" }
         let hours = Int(remaining) / 3600
         let minutes = (Int(remaining) % 3600) / 60
         if hours >= 24 {

@@ -6,47 +6,47 @@ final class PaceCoachServiceTests: XCTestCase {
 
     // MARK: - Nil advisory cases
 
-    func testNilResetDateProducesNoAdvisory() {
+    func testNilResetDateProducesNoAdvisory() async {
         let service = PaceCoachService()
         let points = makeRecentPoints(count: 5, pct5hStart: 0.10, pct5hEnd: 0.50)
-        service.recalculate(dataPoints: points, currentUtilization: 50, resetDate: nil)
+        service.recalculate(history: UsageHistory(points), currentUtilization: 50, resetDate: nil)
         XCTAssertNil(service.advisory)
     }
 
-    func testPastResetDateProducesNoAdvisory() {
+    func testPastResetDateProducesNoAdvisory() async {
         let service = PaceCoachService()
         let pastReset = Date().addingTimeInterval(-3600) // 1 hour ago
         let points = makeRecentPoints(count: 5, pct5hStart: 0.10, pct5hEnd: 0.50)
-        service.recalculate(dataPoints: points, currentUtilization: 50, resetDate: pastReset)
+        service.recalculate(history: UsageHistory(points), currentUtilization: 50, resetDate: pastReset)
         XCTAssertNil(service.advisory)
     }
 
-    func testEmptyDataPointsProducesNoAdvisory() {
+    func testEmptyDataPointsProducesNoAdvisory() async {
         let service = PaceCoachService()
         let futureReset = Date().addingTimeInterval(3600)
-        service.recalculate(dataPoints: [], currentUtilization: 50, resetDate: futureReset)
+        service.recalculate(history: UsageHistory([]), currentUtilization: 50, resetDate: futureReset)
         XCTAssertNil(service.advisory)
     }
 
-    func testSingleDataPointProducesNoAdvisory() {
+    func testSingleDataPointProducesNoAdvisory() async {
         let service = PaceCoachService()
         let futureReset = Date().addingTimeInterval(3600)
         let point = UsageDataPoint(
             timestamp: Date().addingTimeInterval(-300),
             pct5h: 0.30, pct7d: 0.20
         )
-        service.recalculate(dataPoints: [point], currentUtilization: 50, resetDate: futureReset)
+        service.recalculate(history: UsageHistory([point]), currentUtilization: 50, resetDate: futureReset)
         XCTAssertNil(service.advisory)
     }
 
     // MARK: - onTrack cases
 
-    func testOnTrackWhenVelocityIsNegative() {
+    func testOnTrackWhenVelocityIsNegative() async {
         let service = PaceCoachService()
         let futureReset = Date().addingTimeInterval(7200)
         // Usage decreasing over time -> negative slope
         let points = makeRecentPoints(count: 3, pct5hStart: 0.60, pct5hEnd: 0.30)
-        service.recalculate(dataPoints: points, currentUtilization: 30, resetDate: futureReset)
+        service.recalculate(history: UsageHistory(points), currentUtilization: 30, resetDate: futureReset)
         if case .onTrack(let remaining) = service.advisory {
             XCTAssertEqual(remaining, 70.0, accuracy: 0.01)
         } else {
@@ -54,12 +54,12 @@ final class PaceCoachServiceTests: XCTestCase {
         }
     }
 
-    func testOnTrackWhenVelocityIsZero() {
+    func testOnTrackWhenVelocityIsZero() async {
         let service = PaceCoachService()
         let futureReset = Date().addingTimeInterval(7200)
         // All points at same utilization -> zero slope
         let points = makeRecentPoints(count: 3, pct5hStart: 0.40, pct5hEnd: 0.40)
-        service.recalculate(dataPoints: points, currentUtilization: 40, resetDate: futureReset)
+        service.recalculate(history: UsageHistory(points), currentUtilization: 40, resetDate: futureReset)
         if case .onTrack(let remaining) = service.advisory {
             XCTAssertEqual(remaining, 60.0, accuracy: 0.01)
         } else {
@@ -69,7 +69,7 @@ final class PaceCoachServiceTests: XCTestCase {
 
     // MARK: - hitsLimit calculation
 
-    func testHitsLimitWithKnownVelocity() {
+    func testHitsLimitWithKnownVelocity() async {
         let service = PaceCoachService()
         let futureReset = Date().addingTimeInterval(86400)
         // Two points: 50% -> 60% over 30 minutes = 20%/hour velocity
@@ -79,7 +79,7 @@ final class PaceCoachServiceTests: XCTestCase {
             UsageDataPoint(timestamp: now, pct5h: 0.60, pct7d: 0.35),
         ]
         // currentUtilization = 60, remaining = 40%, velocity = 20%/hr -> 2 hours to limit
-        service.recalculate(dataPoints: points, currentUtilization: 60, resetDate: futureReset)
+        service.recalculate(history: UsageHistory(points), currentUtilization: 60, resetDate: futureReset)
         if case .hitsLimit(let hours, let minutes) = service.advisory {
             XCTAssertEqual(hours, 2)
             XCTAssertEqual(minutes, 0)
@@ -88,7 +88,7 @@ final class PaceCoachServiceTests: XCTestCase {
         }
     }
 
-    func testHitsLimitPartialHour() {
+    func testHitsLimitPartialHour() async {
         let service = PaceCoachService()
         let futureReset = Date().addingTimeInterval(86400)
         let now = Date()
@@ -98,7 +98,7 @@ final class PaceCoachServiceTests: XCTestCase {
             UsageDataPoint(timestamp: now.addingTimeInterval(-1800), pct5h: 0.70, pct7d: 0.30),
             UsageDataPoint(timestamp: now, pct5h: 0.80, pct7d: 0.35),
         ]
-        service.recalculate(dataPoints: points, currentUtilization: 80, resetDate: futureReset)
+        service.recalculate(history: UsageHistory(points), currentUtilization: 80, resetDate: futureReset)
         if case .hitsLimit(let hours, let minutes) = service.advisory {
             XCTAssertEqual(hours, 1)
             XCTAssertEqual(minutes, 0)
@@ -107,7 +107,7 @@ final class PaceCoachServiceTests: XCTestCase {
         }
     }
 
-    func testHitsLimitWithNonRoundMinutes() {
+    func testHitsLimitWithNonRoundMinutes() async {
         let service = PaceCoachService()
         let futureReset = Date().addingTimeInterval(86400)
         let now = Date()
@@ -117,7 +117,7 @@ final class PaceCoachServiceTests: XCTestCase {
             UsageDataPoint(timestamp: now.addingTimeInterval(-1800), pct5h: 0.00, pct7d: 0.00),
             UsageDataPoint(timestamp: now, pct5h: 0.10, pct7d: 0.05),
         ]
-        service.recalculate(dataPoints: points, currentUtilization: 10, resetDate: futureReset)
+        service.recalculate(history: UsageHistory(points), currentUtilization: 10, resetDate: futureReset)
         if case .hitsLimit(let hours, let minutes) = service.advisory {
             XCTAssertEqual(hours, 4)
             XCTAssertEqual(minutes, 30)
@@ -128,7 +128,7 @@ final class PaceCoachServiceTests: XCTestCase {
 
     // MARK: - slowDown
 
-    func testSlowDownWhenVelocityExceedsMedian() {
+    func testSlowDownWhenVelocityExceedsMedian() async {
         let service = PaceCoachService()
         let futureReset = Date().addingTimeInterval(86400)
         let now = Date()
@@ -160,11 +160,11 @@ final class PaceCoachServiceTests: XCTestCase {
         ]
 
         let allPoints = historical + recent
-        service.recalculate(dataPoints: allPoints, currentUtilization: 60, resetDate: futureReset)
+        service.recalculate(history: UsageHistory(allPoints), currentUtilization: 60, resetDate: futureReset)
         XCTAssertEqual(service.advisory, .slowDown)
     }
 
-    func testNoSlowDownWithoutEnoughHistoricalRates() {
+    func testNoSlowDownWithoutEnoughHistoricalRates() async {
         let service = PaceCoachService()
         let futureReset = Date().addingTimeInterval(86400)
         let now = Date()
@@ -175,7 +175,7 @@ final class PaceCoachServiceTests: XCTestCase {
             UsageDataPoint(timestamp: now.addingTimeInterval(-1800), pct5h: 0.20, pct7d: 0.10),
             UsageDataPoint(timestamp: now, pct5h: 0.60, pct7d: 0.15),
         ]
-        service.recalculate(dataPoints: points, currentUtilization: 60, resetDate: futureReset)
+        service.recalculate(history: UsageHistory(points), currentUtilization: 60, resetDate: futureReset)
         XCTAssertNotEqual(service.advisory, .slowDown)
         // With 80%/hr velocity and 40% remaining -> ~0.5h -> 0h 30m
         if case .hitsLimit(let hours, let minutes) = service.advisory {
@@ -188,7 +188,7 @@ final class PaceCoachServiceTests: XCTestCase {
 
     // MARK: - Post-reset detection
 
-    func testPostResetDropDiscardsOldPoints() {
+    func testPostResetDropDiscardsOldPoints() async {
         let service = PaceCoachService()
         let futureReset = Date().addingTimeInterval(7200)
         let now = Date()
@@ -205,11 +205,11 @@ final class PaceCoachServiceTests: XCTestCase {
 
         // currentUtilization=10 -> currentFraction=0.10, threshold=0.30
         // Pre-reset pct5h of 0.80 and 0.85 > 0.30 -> discarded
-        service.recalculate(dataPoints: points, currentUtilization: 10, resetDate: futureReset)
+        service.recalculate(history: UsageHistory(points), currentUtilization: 10, resetDate: futureReset)
         XCTAssertNil(service.advisory)
     }
 
-    func testPostResetKeepsEnoughPointsForCalculation() {
+    func testPostResetKeepsEnoughPointsForCalculation() async {
         let service = PaceCoachService()
         let futureReset = Date().addingTimeInterval(86400)
         let now = Date()
@@ -224,7 +224,7 @@ final class PaceCoachServiceTests: XCTestCase {
 
         // currentFraction=0.15, threshold=0.35, pre-reset 0.90 > 0.35 -> discarded
         // 2 post-reset points remain with positive slope -> should get hitsLimit
-        service.recalculate(dataPoints: points, currentUtilization: 15, resetDate: futureReset)
+        service.recalculate(history: UsageHistory(points), currentUtilization: 15, resetDate: futureReset)
         XCTAssertNotNil(service.advisory)
         // Verify it's hitsLimit (not onTrack, since velocity is positive)
         if case .hitsLimit = service.advisory {
@@ -236,7 +236,7 @@ final class PaceCoachServiceTests: XCTestCase {
 
     // MARK: - Points outside 2-hour window are filtered
 
-    func testPointsOutsideTwoHourWindowAreFiltered() {
+    func testPointsOutsideTwoHourWindowAreFiltered() async {
         let service = PaceCoachService()
         let futureReset = Date().addingTimeInterval(86400)
         let now = Date()
@@ -248,13 +248,13 @@ final class PaceCoachServiceTests: XCTestCase {
             UsageDataPoint(timestamp: now.addingTimeInterval(-7200.1), pct5h: 0.60, pct7d: 0.30),
         ]
 
-        service.recalculate(dataPoints: points, currentUtilization: 60, resetDate: futureReset)
+        service.recalculate(history: UsageHistory(points), currentUtilization: 60, resetDate: futureReset)
         XCTAssertNil(service.advisory)
     }
 
     // MARK: - Only last 5 recent points are used
 
-    func testOnlyLast5RecentPointsUsed() {
+    func testOnlyLast5RecentPointsUsed() async {
         let service = PaceCoachService()
         let futureReset = Date().addingTimeInterval(86400)
         let now = Date()
@@ -271,14 +271,14 @@ final class PaceCoachServiceTests: XCTestCase {
             points.append(UsageDataPoint(timestamp: t, pct5h: 0.30 + Double(i) * 0.10, pct7d: 0.10))
         }
 
-        service.recalculate(dataPoints: points, currentUtilization: 70, resetDate: futureReset)
+        service.recalculate(history: UsageHistory(points), currentUtilization: 70, resetDate: futureReset)
         // Last 5 points are increasing -> positive velocity -> should not be onTrack with 0 velocity
         XCTAssertNotNil(service.advisory)
     }
 
     // MARK: - Equatable conformance
 
-    func testPaceAdvisoryEquatable() {
+    func testPaceAdvisoryEquatable() async {
         XCTAssertEqual(PaceAdvisory.onTrack(remainingPercent: 50), PaceAdvisory.onTrack(remainingPercent: 50))
         XCTAssertNotEqual(PaceAdvisory.onTrack(remainingPercent: 50), PaceAdvisory.onTrack(remainingPercent: 60))
         XCTAssertEqual(PaceAdvisory.hitsLimit(hours: 1, minutes: 30), PaceAdvisory.hitsLimit(hours: 1, minutes: 30))

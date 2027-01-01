@@ -1,18 +1,20 @@
 import XCTest
 @testable import ClaudeUsageBar
 
-// NOTE: UsageChartView's xAxisLabel(for:) and hoverDataPoint(at:points:) methods are
-// private instance methods on the SwiftUI View. They cannot be tested directly without
-// either making them internal/public or extracting them into a standalone helper.
-//
-// This file tests the supporting types and data flow that UsageChartView depends on,
-// specifically the TimeRange enum (axis format selection logic) and UsageDataPoint,
-// which are the testable "chart helper" components.
-//
-// If xAxisLabel were extracted to a free function or a static method, we could test
-// the format selection: .hour1/.hour6/.day1 -> "HH:mm", .day7 -> "EEE", .day30 -> "MMM d".
-
 final class UsageChartViewTests: XCTestCase {
+
+    func testNearestPointOnIrregularAxis() {
+        let start = Date(timeIntervalSince1970: 1_700_000_000)
+        let points = [0.0, 12, 100].map {
+            UsageDataPoint(timestamp: start.addingTimeInterval($0), pct5h: 0.1, pct7d: 0.2)
+        }
+        let series = UsageSeries(points: points, latest: points.last)
+        XCTAssertNil(UsageSeries(points: [], latest: nil).nearest(to: start))
+        XCTAssertEqual(series.nearest(to: start.addingTimeInterval(-1))?.id, points[0].id)
+        XCTAssertEqual(series.nearest(to: start.addingTimeInterval(56))?.id, points[1].id)
+        XCTAssertEqual(series.nearest(to: start.addingTimeInterval(57))?.id, points[2].id)
+        XCTAssertEqual(series.nearest(to: start.addingTimeInterval(101))?.id, points[2].id)
+    }
 
     // MARK: - TimeRange axis format expectations (documented, not directly testable)
     //

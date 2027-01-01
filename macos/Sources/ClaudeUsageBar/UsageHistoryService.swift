@@ -1,16 +1,25 @@
 import Foundation
 import AppKit
+import Combine
 
 @MainActor
 final class UsageHistoryService: ObservableObject {
-    @Published private(set) var dataPoints: [UsageDataPoint] = []
+    // Publish a scalar change without making Combine hold a copy of the month.
+    @Published private(set) var revision: UInt = 0
+    private(set) var history = UsageHistory()
 
-    private let historyFile = AppPaths.historyFile
+    private let historyFile: URL?
     private var flushTask: Task<Void, Never>?
     private var isDirty = false
-    private let maxAge: TimeInterval = 30 * 24 * 3600 // 30 days
+
+    /// No application paths, timers or observers for synthetic fixtures.
+    init(inMemory samples: [UsageDataPoint]) {
+        historyFile = nil
+        history = UsageHistory(samples)
+    }
 
     init() {
+        historyFile = AppPaths.historyFile
         loadHistory()
         startPeriodicFlush()
         NotificationCenter.default.addObserver(
@@ -22,56 +31,31 @@ final class UsageHistoryService: ObservableObject {
         }
     }
 
-    func recordDataPoint(pct5h: Double, pct7d: Double) {
-        let point = UsageDataPoint(timestamp: Date(), pct5h: pct5h, pct7d: pct7d)
-        dataPoints.append(point)
+    func record(_ point: UsageDataPoint) {
+        history.record(point)
+        revision &+= 1
         isDirty = true
-    }
-
-    func downsampledPoints(for range: TimeRange) -> [UsageDataPoint] {
-        let cutoff = Date().addingTimeInterval(-range.interval)
-        let filtered = dataPoints.filter { $0.timestamp >= cutoff }
-        guard filtered.count > range.targetPointCount else { return filtered }
-
-        let bucketSize = range.interval / Double(range.targetPointCount)
-        var buckets: [Int: [UsageDataPoint]] = [:]
-        let start = cutoff.timeIntervalSince1970
-
-        for point in filtered {
-            let idx = Int((point.timestamp.timeIntervalSince1970 - start) / bucketSize)
-            buckets[idx, default: []].append(point)
-        }
-
-        return buckets.sorted { $0.key < $1.key }.compactMap { _, points in
-            guard !points.isEmpty else { return nil }
-            let avg5h = points.map(\.pct5h).reduce(0, +) / Double(points.count)
-            let avg7d = points.map(\.pct7d).reduce(0, +) / Double(points.count)
-            let avgTime = points.map { $0.timestamp.timeIntervalSince1970 }.reduce(0, +) / Double(points.count)
-            return UsageDataPoint(timestamp: Date(timeIntervalSince1970: avgTime), pct5h: avg5h, pct7d: avg7d)
-        }
     }
 
     // MARK: - Persistence
 
-    func loadHistory() {
-        guard let data = try? Data(contentsOf: historyFile) else { return }
+    private func loadHistory() {
+        guard let historyFile, let data = try? Data(contentsOf: historyFile) else { return }
         do {
-            var points = try JSONDecoder.iso8601Decoder.decode([UsageDataPoint].self, from: data)
-            let cutoff = Date().addingTimeInterval(-maxAge)
-            points.removeAll { $0.timestamp < cutoff }
-            dataPoints = points
+            let points = try JSONDecoder.iso8601Decoder.decode([UsageDataPoint].self, from: data)
+            history = UsageHistory(points)
         } catch {
             // Backup corrupt file and reset
             let backup = historyFile.deletingPathExtension().appendingPathExtension("backup.json")
             try? FileManager.default.moveItem(at: historyFile, to: backup)
-            dataPoints = []
+            history = UsageHistory()
         }
     }
 
     func flushToDisk() {
-        guard isDirty else { return }
+        guard isDirty, let historyFile else { return }
         do {
-            let data = try JSONEncoder.iso8601Encoder.encode(dataPoints)
+            let data = try JSONEncoder.iso8601Encoder.encode(Array(history.points))
             try data.write(to: historyFile, options: .atomic)
             isDirty = false
         } catch {

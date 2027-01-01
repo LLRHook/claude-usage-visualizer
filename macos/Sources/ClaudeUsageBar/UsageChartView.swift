@@ -4,7 +4,6 @@ import Charts
 struct UsageChartView: View {
     @ObservedObject var historyService: UsageHistoryService
     @State private var selectedRange: TimeRange = .hour6
-    @State private var hoverLocation: CGFloat?
 
     var body: some View {
         VStack(spacing: 8) {
@@ -16,18 +15,19 @@ struct UsageChartView: View {
             .pickerStyle(.segmented)
             .labelsHidden()
 
-            let points = historyService.downsampledPoints(for: selectedRange)
+            let series = historyService.history.series(for: selectedRange)
 
-            if points.count >= 2 {
-                chartView(points: points)
+            if series.points.count >= 2 {
+                UsagePlot(series: series, selectedRange: selectedRange)
+                    .id(selectedRange)
                     .frame(height: 140)
 
                 HStack(spacing: 12) {
                     legendItem(color: .cyan, label: "5-Hour")
                     legendItem(color: .orange, label: "7-Day")
                     Spacer()
-                    if let last = points.last {
-                        Text(String(format: "%.0f%% / %.0f%%", last.pct5h * 100, last.pct7d * 100))
+                    if let last = series.latest {
+                        Text(String(format: "Latest %.0f%% / %.0f%%", last.pct5h * 100, last.pct7d * 100))
                             .font(.caption2.monospacedDigit())
                             .foregroundStyle(.secondary)
                     }
@@ -48,8 +48,23 @@ struct UsageChartView: View {
         }
     }
 
-    @ViewBuilder
-    private func chartView(points: [UsageDataPoint]) -> some View {
+    private func legendItem(color: Color, label: String) -> some View {
+        HStack(spacing: 4) {
+            RoundedRectangle(cornerRadius: 1)
+                .fill(color)
+                .frame(width: 12, height: 3)
+            Text(label)
+        }
+    }
+}
+
+// Keep pointer state below the history query so a hover only updates the plot.
+private struct UsagePlot: View {
+    let series: UsageSeries
+    let selectedRange: TimeRange
+    @State private var hoverDate: Date?
+
+    var body: some View {
         Chart {
             // Danger zone band
             RectangleMark(
@@ -59,7 +74,8 @@ struct UsageChartView: View {
             .foregroundStyle(.red.opacity(0.06))
 
             // 5h area fill
-            ForEach(points) { point in
+            ForEach(series.points.indices, id: \.self) { index in
+                let point = series.points[index]
                 AreaMark(
                     x: .value("Time", point.timestamp),
                     y: .value("Usage", point.pct5h * 100),
@@ -76,7 +92,8 @@ struct UsageChartView: View {
             }
 
             // 7d area fill
-            ForEach(points) { point in
+            ForEach(series.points.indices, id: \.self) { index in
+                let point = series.points[index]
                 AreaMark(
                     x: .value("Time", point.timestamp),
                     y: .value("Usage", point.pct7d * 100),
@@ -93,7 +110,8 @@ struct UsageChartView: View {
             }
 
             // 5h line
-            ForEach(points) { point in
+            ForEach(series.points.indices, id: \.self) { index in
+                let point = series.points[index]
                 LineMark(
                     x: .value("Time", point.timestamp),
                     y: .value("Usage", point.pct5h * 100),
@@ -105,7 +123,8 @@ struct UsageChartView: View {
             }
 
             // 7d line
-            ForEach(points) { point in
+            ForEach(series.points.indices, id: \.self) { index in
+                let point = series.points[index]
                 LineMark(
                     x: .value("Time", point.timestamp),
                     y: .value("Usage", point.pct7d * 100),
@@ -117,7 +136,7 @@ struct UsageChartView: View {
             }
 
             // Current value dots
-            if let last = points.last {
+            if let last = series.latest {
                 PointMark(
                     x: .value("Time", last.timestamp),
                     y: .value("Usage", last.pct5h * 100)
@@ -134,7 +153,7 @@ struct UsageChartView: View {
             }
 
             // Hover crosshair
-            if let hoverLocation, let hoverData = hoverDataPoint(at: hoverLocation, points: points) {
+            if let hoverDate, let hoverData = series.nearest(to: hoverDate) {
                 RuleMark(x: .value("Hover", hoverData.timestamp))
                     .foregroundStyle(.white.opacity(0.3))
                     .lineStyle(StrokeStyle(lineWidth: 1, dash: [4, 3]))
@@ -192,34 +211,20 @@ struct UsageChartView: View {
                     .onContinuousHover { phase in
                         switch phase {
                         case .active(let location):
-                            hoverLocation = location.x - geo[proxy.plotFrame!].origin.x
+                            guard let anchor = proxy.plotFrame else {
+                                hoverDate = nil
+                                return
+                            }
+                            let frame = geo[anchor]
+                            hoverDate = frame.contains(location)
+                                ? proxy.value(atX: location.x - frame.minX, as: Date.self)
+                                : nil
                         case .ended:
-                            hoverLocation = nil
+                            hoverDate = nil
                         }
                     }
             }
         }
-    }
-
-    private func hoverDataPoint(at x: CGFloat, points: [UsageDataPoint]) -> UsageDataPoint? {
-        guard points.count >= 2 else { return nil }
-        // Points are already sorted by time from downsampledPoints
-        let startTime = points.first!.timestamp.timeIntervalSince1970
-        let endTime = points.last!.timestamp.timeIntervalSince1970
-        let totalWidth: CGFloat = 280
-        let fraction = max(0, min(1, Double(x) / Double(totalWidth)))
-        let targetTime = startTime + (endTime - startTime) * fraction
-
-        var closest = points[0]
-        var minDist = abs(closest.timestamp.timeIntervalSince1970 - targetTime)
-        for point in points {
-            let dist = abs(point.timestamp.timeIntervalSince1970 - targetTime)
-            if dist < minDist {
-                minDist = dist
-                closest = point
-            }
-        }
-        return closest
     }
 
     private static let timeFormatter: DateFormatter = {
@@ -246,15 +251,6 @@ struct UsageChartView: View {
             Self.weekdayFormatter.string(from: date)
         case .day30:
             Self.dateFormatter.string(from: date)
-        }
-    }
-
-    private func legendItem(color: Color, label: String) -> some View {
-        HStack(spacing: 4) {
-            RoundedRectangle(cornerRadius: 1)
-                .fill(color)
-                .frame(width: 12, height: 3)
-            Text(label)
         }
     }
 }

@@ -15,6 +15,19 @@ struct UsageResponse: Codable {
         case extraUsage = "extra_usage"
     }
 
+    /// An unavailable measurement is not a zero or a reset.
+    var measurements: (fiveHour: Double, sevenDay: Double)? {
+        guard let five = fiveHour?.measuredPercent, let seven = sevenDay?.measuredPercent else { return nil }
+        return (five, seven)
+    }
+
+    func historyPoint(at timestamp: Date) -> UsageDataPoint? {
+        guard let measurements else { return nil }
+        return UsageDataPoint(
+            timestamp: timestamp, pct5h: measurements.fiveHour / 100, pct7d: measurements.sevenDay / 100
+        )
+    }
+
     /// Fill in missing `resetsAt` by projecting from a prior known value.
     func reconciled(with previous: UsageResponse?) -> UsageResponse {
         UsageResponse(
@@ -36,6 +49,12 @@ struct UsageBucket: Codable {
     enum CodingKeys: String, CodingKey {
         case utilization
         case resetsAt = "resets_at"
+    }
+
+    /// A missing or out-of-range reading cannot establish available capacity.
+    var measuredPercent: Double? {
+        guard let utilization, (0...100).contains(utilization) else { return nil }
+        return utilization
     }
 
     /// Fraction 0.0-1.0 for display
